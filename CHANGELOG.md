@@ -1,5 +1,22 @@
 # Revision history for wai-handler-hal
 
+## 0.6.0.0 -- 2026-12-10
+
+- Breaking change: `pathInfo` is now percent-decoded, and
+  `rawPathInfo` kept as API Gateway sent it. The idea here is to match
+  `warp` as closely as possible. Example changes:
+  - A segment containing an encoded slash is now correctly parsed as
+    one segment (`/AB%2FCD` becomes `["AB/CD"]`).
+  - A request for `/` now has a `pathInfo` of `[]` rather than `[""]`.
+  - Only one leading slash is dropped, so a `path` of `//foo` now
+    gives a `pathInfo` of `["", "foo"]` rather than `["foo"]`. (API
+    Gateway itself normalises a request for `//foo` as `/foo`, so this
+    is an edge case and only affects hand-crafted events.)
+
+  If you worked around the old behaviour by percent-decoding
+  `pathInfo` (or route captures) yourself, remove that decoding, or
+  values will be decoded twice.
+
 ## 0.5.1.0 -- 2026-11-09
 
 - Responses with a `Content-Encoding` other than `identity` (e.g.,
