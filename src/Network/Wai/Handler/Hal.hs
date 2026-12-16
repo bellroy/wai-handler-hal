@@ -88,7 +88,7 @@ import Network.HTTP.Types.Status (Status)
 import Network.HTTP.Types.URI
   ( Query,
     QueryItem,
-    encodePath,
+    decodePathSegments,
     queryTextToQuery,
     renderQuery,
   )
@@ -236,7 +236,14 @@ runWithContext opts app ctx req = liftIO $ do
 -- ['HalRequest.multiValueHeaders'|'HalRequest.multiValueQueryStringParameters'].
 -- We merge both but exclusively use the multi-value version if it exists,
 -- to ensure that [headers|query parameters] defined in hand-crafted
--- 'HalRequest.ProxyRequest's always appear in the 'WaiRequest.Request'.
+-- 'HalRequest.ProxyRequest's always appear in the 'Wai.Request'.
+--
+-- Requests through API Gateway REST APIs will have their path appear in
+-- @hal@'s 'HalRequest.path' as a percent-encoded string beginning with
+-- @\/@. This string is used as the WAI request's 'Wai.rawPathInfo' verbatim,
+-- and 'Wai.pathInfo' will contain its percent-decoded segments (as in
+-- @warp@). API Gateway does not provide the raw query string, so
+-- 'Wai.rawQueryString' is rebuilt from the parsed query parameters.
 --
 -- __Note:__ We aren't told the HTTP version the client is using, so
 -- we assume HTTP 1.1.
@@ -246,8 +253,7 @@ toWaiRequest ::
   IO Wai.Request
 toWaiRequest opts req = do
   let port = portNumber opts
-      pathSegments =
-        Text.splitOn "/" . Text.dropWhile (== '/') $ HalRequest.path req
+      rawPathInfo = Text.encodeUtf8 $ HalRequest.path req
       query =
         sort . constructQuery $
           HalRequest.multiValueQueryStringParameters req
@@ -284,10 +290,7 @@ toWaiRequest opts req = do
     Wai.defaultRequest
       { Wai.requestMethod = Text.encodeUtf8 $ HalRequest.httpMethod req,
         Wai.httpVersion = HttpVersion 1 1,
-        Wai.rawPathInfo =
-          LByteString.toStrict
-            . Builder.toLazyByteString
-            $ encodePath pathSegments [],
+        Wai.rawPathInfo,
         Wai.rawQueryString = case query of
           [] -> ""
           _ -> renderQuery True query,
@@ -303,7 +306,7 @@ toWaiRequest opts req = do
               `HashMap.union` ((: []) <$> HalRequest.headers req),
         Wai.isSecure = True,
         Wai.remoteHost = sourceHost,
-        Wai.pathInfo = pathSegments,
+        Wai.pathInfo = decodePathSegments rawPathInfo,
         Wai.queryString = query,
         Wai.requestBody = body,
         Wai.vault = vault opts,

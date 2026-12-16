@@ -5,7 +5,7 @@
 
 module Network.Wai.Handler.HalTest where
 
-import AWS.Lambda.Events.ApiGateway.ProxyRequest (ProxyRequest)
+import AWS.Lambda.Events.ApiGateway.ProxyRequest (ProxyRequest (path))
 import AWS.Lambda.Events.ApiGateway.ProxyResponse
   ( ProxyBody (..),
     ProxyResponse (..),
@@ -15,11 +15,12 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString.Base64 as B64
 import qualified Data.ByteString.Lazy as LBS
 import Data.Functor ((<&>))
+import Data.Text (Text)
 import qualified Data.Text.Encoding as T
 import qualified Data.Text.Lazy.Encoding as TL
 import Data.Void (Void)
 import Network.HTTP.Types (hContentEncoding, hContentType, ok200)
-import Network.Wai (Response, responseLBS)
+import Network.Wai (Request (..), Response, responseLBS)
 import Network.Wai.Handler.Hal
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Golden (goldenVsString)
@@ -34,6 +35,39 @@ test_ConvertProxyRequest =
         >>= either fail pure
     waiRequest <- toWaiRequest defaultOptions proxyRequest
     pure . TL.encodeUtf8 $ pShowNoColor waiRequest
+
+-- API Gateway REST APIs pass `path` through still percent-encoded. Some
+-- cases here (lower-case hex, malformed escapes, a leading `//`) never
+-- arrive from real traffic, which API Gateway normalises or rejects, but
+-- can appear in hand-crafted events.
+test_PathDecoding :: [TestTree]
+test_PathDecoding =
+  [ ("root", "/", []),
+    ("plain", "/plain/segment", ["plain", "segment"]),
+    ("encoded space", "/a%20b", ["a b"]),
+    ("encoded slash", "/AB%2FCD/tail", ["AB/CD", "tail"]),
+    ("encoded percent", "/c%25d", ["c%d"]),
+    ("decoded exactly once", "/c%2525d", ["c%25d"]),
+    ("lowercase hex", "/ab%2fcd", ["ab/cd"]),
+    ("malformed escapes pass through", "/100%/%zz", ["100%", "%zz"]),
+    ("encoded UTF-8", "/%C3%A9t%C3%A9", ["\233t\233"]),
+    ("literal plus", "/e+f", ["e+f"]),
+    ("encoded ? and #", "/x%3Fy%23z", ["x?y#z"]),
+    ("empty segments", "/double//slash/", ["double", "", "slash", ""]),
+    ("trailing slash", "/foo/", ["foo", ""]),
+    ("leading double slash", "//lead", ["", "lead"])
+  ]
+    <&> \(title, rawPath, segments) -> testCase title $ do
+      waiRequest <- requestWithPath rawPath
+      assertEqual "rawPathInfo" (T.encodeUtf8 rawPath) (rawPathInfo waiRequest)
+      assertEqual "pathInfo" segments (pathInfo waiRequest)
+  where
+    requestWithPath :: Text -> IO Request
+    requestWithPath p = do
+      proxyRequest :: ProxyRequest Void <-
+        eitherDecodeFileStrict' "test/data/ProxyRequest.json"
+          >>= either fail pure
+      toWaiRequest defaultOptions proxyRequest {path = p}
 
 unit_BinaryResponse :: Assertion
 unit_BinaryResponse = do
