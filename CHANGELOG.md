@@ -1,6 +1,6 @@
 # Revision history for wai-handler-hal
 
-## 0.6.0.0 -- 2026-12-10
+## 0.6.0.0 -- 2026-12-16
 
 - Breaking change: `pathInfo` is now percent-decoded, and
   `rawPathInfo` kept as API Gateway sent it. The idea here is to match
